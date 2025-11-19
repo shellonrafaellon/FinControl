@@ -1,0 +1,5 @@
+{
+  "name": "Controle Financeiro Pessoal",
+  "description": "Um aplicativo web para controle de receitas e despesas pessoais, com dashboard, gráficos, orçamentos e metas. Inspirado no design do Mobills para uma experiência de usuário moderna e intuitiva.",
+  "requestFramePermissions": []
+}
