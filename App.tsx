@@ -6,14 +6,15 @@ import Transactions from './components/Transactions';
 import Accounts from './components/Accounts';
 import CreditCards from './components/CreditCards';
 import Budgets from './components/Budgets';
-import { ICONS, ACCOUNTS as INITIAL_ACCOUNTS, CATEGORIES as INITIAL_CATEGORIES } from './constants';
+import { ICONS, getIconJSX } from './constants';
 import Reports from './components/Reports';
 import Goals from './components/Goals';
 import Investments from './components/Investments';
 import Categories from './components/Categories';
 import Performance from './components/Performance';
 import Settings from './components/Settings';
-import type { Account, Category, DashboardConfig } from './types';
+import type { Account, Category, DashboardConfig, Transaction } from './types';
+import { supabase } from './supabaseClient';
 
 type Theme = 'light' | 'dark';
 
@@ -217,7 +218,7 @@ const Sidebar: React.FC<SidebarProps> = ({ isOpen, setIsOpen, isCollapsed, toggl
                      <div className="my-2 border-t border-gray-100 dark:border-gray-700"></div>
 
                      <NavItem to="/settings" icon={ICONS.settings} label="Configurações" onLinkClick={handleLinkClick} isCollapsed={isCollapsed} />
-
+                     
                 </nav>
 
                 {/* Toggle Collapse Button (Desktop Only) */}
@@ -270,19 +271,22 @@ const Header: React.FC<{ onMenuClick: () => void; }> = ({ onMenuClick }) => {
                 <button onClick={toggleTheme} className="p-2 rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
                     {theme === 'light' ? <i className="fas fa-moon text-lg"></i> : <i className="fas fa-sun text-lg"></i>}
                 </button>
+                <div className="text-sm hidden sm:block text-gray-600 dark:text-gray-300">
+                    Visitante
+                </div>
                 <div className="relative">
                     <button className="p-2 rounded-full text-gray-600 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-700 transition-colors">
                         <i className="fas fa-bell text-lg"></i>
                         <span className="absolute top-1 right-1 h-2 w-2 bg-red-500 rounded-full border-2 border-white dark:border-gray-800"></span>
                     </button>
                 </div>
-                <img src="https://picsum.photos/100/100" alt="User Avatar" className="w-9 h-9 rounded-full border-2 border-white dark:border-gray-600 shadow-sm" />
+                <img src="https://ui-avatars.com/api/?name=User&background=3b82f6&color=fff" alt="User Avatar" className="w-9 h-9 rounded-full border-2 border-white dark:border-gray-600 shadow-sm" />
             </div>
         </header>
     );
 };
 
-// Wrapper to pass context to Settings via props to avoid direct import circular dependency issues if any
+// Wrapper to pass context to Settings via props
 const SettingsWrapper: React.FC<{ dashboardConfig: DashboardConfig, setDashboardConfig: (config: DashboardConfig) => void }> = ({ dashboardConfig, setDashboardConfig }) => {
     const { theme, toggleTheme } = useTheme();
     return (
@@ -295,13 +299,15 @@ const SettingsWrapper: React.FC<{ dashboardConfig: DashboardConfig, setDashboard
     );
 };
 
+
 function App() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
   const [isDesktopCollapsed, setIsDesktopCollapsed] = useState(false);
   
-  // Lifted state
-  const [accounts, setAccounts] = useState<Account[]>(INITIAL_ACCOUNTS);
-  const [categories, setCategories] = useState<Category[]>(INITIAL_CATEGORIES);
+  // State managed globally for data consistency
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [categories, setCategories] = useState<Category[]>([]);
+  const [transactions, setTransactions] = useState<Transaction[]>([]);
 
   // Dashboard Config State
   const [dashboardConfig, setDashboardConfig] = useState<DashboardConfig>({
@@ -311,17 +317,229 @@ function App() {
       goals: false,
       creditCardInfo: true,
       summaryCards: true,
-      monthlyBalanceChart: true, // Placeholder default
+      monthlyBalanceChart: true, 
       expenseFrequency: false,
       pendingTransactions: false
   });
 
-  const toggleDesktopCollapse = () => {
-    setIsDesktopCollapsed(!isDesktopCollapsed);
+  // Fetch Data immediately on mount (No login required)
+  useEffect(() => {
+      fetchInitialData();
+  }, []);
+
+  const fetchInitialData = async () => {
+      try {
+          // 1. Fetch Categories
+          const { data: catsData } = await supabase.from('categories').select('*');
+          if (catsData) {
+              const formattedCats: Category[] = catsData.map((c: any) => ({
+                  id: c.id,
+                  name: c.name,
+                  type: c.type,
+                  color: c.color,
+                  icon: getIconJSX(c.icon)
+              }));
+              setCategories(formattedCats);
+          }
+
+          // 2. Fetch Accounts
+          const { data: accsData } = await supabase.from('accounts').select('*');
+          if (accsData) {
+              const formattedAccs: Account[] = accsData.map((a: any) => ({
+                  id: a.id,
+                  name: a.name,
+                  type: a.type,
+                  balance: parseFloat(a.balance),
+                  institution: a.institution,
+                  icon: getIconJSX(a.icon),
+                  color: a.color,
+                  includeInSum: a.include_in_sum,
+                  last4: a.last4,
+                  limit: a.limit_amount ? parseFloat(a.limit_amount) : undefined,
+                  closingDay: a.closing_day,
+                  dueDay: a.due_day,
+                  brand: a.brand
+              }));
+              setAccounts(formattedAccs);
+          }
+
+          // 3. Fetch Transactions
+          const { data: transData } = await supabase.from('transactions').select('*');
+          if (transData) {
+              const formattedTrans: Transaction[] = transData.map((t: any) => ({
+                  id: t.id,
+                  description: t.description,
+                  amount: parseFloat(t.amount),
+                  date: t.date,
+                  categoryId: t.category_id,
+                  accountId: t.account_id,
+                  type: t.type,
+                  status: t.status
+              }));
+              setTransactions(formattedTrans);
+          }
+
+      } catch (error) {
+          console.error("Error fetching data:", error);
+      }
   };
+
+  // Helper to add transaction and update local state + DB
+  const addTransaction = async (newTrx: Omit<Transaction, 'id'>) => {
+      // Use a valid UUID for the demo user to avoid type errors if the column is UUID
+      // Try to get logged in user first
+      const { data: { user } } = await supabase.auth.getUser();
+      const DEMO_USER_ID = '00000000-0000-0000-0000-000000000000';
+      const userId = user?.id || DEMO_USER_ID;
+
+      // Ensure foreign keys are present (basic validation)
+      if (!newTrx.categoryId || !newTrx.accountId) {
+          console.error("Missing categoryId or accountId", newTrx);
+          alert("Erro: Categoria e Conta são obrigatórias.");
+          throw new Error("Missing fields");
+      }
+
+      const { data, error } = await supabase.from('transactions').insert({
+          user_id: userId,
+          description: newTrx.description,
+          amount: newTrx.amount,
+          date: newTrx.date,
+          category_id: newTrx.categoryId,
+          account_id: newTrx.accountId,
+          type: newTrx.type,
+          status: newTrx.status
+      }).select().single();
+
+      if (error) {
+          console.error('Error inserting transaction:', error);
+          let errorMessage = 'Erro desconhecido';
+          if (typeof error === 'string') errorMessage = error;
+          else if (error instanceof Error) errorMessage = error.message;
+          else if (typeof error === 'object' && error !== null) {
+             errorMessage = (error as any).message || (error as any).details || JSON.stringify(error);
+          }
+          alert(`Erro ao salvar transação: ${errorMessage}`);
+          throw error;
+      }
+
+      if (data) {
+          const formattedT: Transaction = {
+              id: data.id,
+              description: data.description,
+              amount: parseFloat(data.amount),
+              date: data.date,
+              categoryId: data.category_id,
+              accountId: data.account_id,
+              type: data.type,
+              status: data.status
+          };
+          setTransactions(prev => [formattedT, ...prev]);
+
+          // Update Account Balance locally (and ideally in DB via separate call or trigger)
+          // Simple client-side update for immediate feedback
+          const amountDelta = newTrx.type === 'income' ? newTrx.amount : -newTrx.amount;
+          
+          // Update Account in DB
+          const account = accounts.find(a => a.id === newTrx.accountId);
+          if (account) {
+               const newBalance = account.balance + amountDelta;
+               await supabase.from('accounts').update({ balance: newBalance }).eq('id', account.id);
+               
+               setAccounts(prev => prev.map(a => a.id === account.id ? { ...a, balance: newBalance } : a));
+          }
+      }
+  };
+
+  const updateTransaction = async (updatedTrx: Transaction) => {
+    const oldTrx = transactions.find(t => t.id === updatedTrx.id);
+    if (!oldTrx) return;
+
+    const { error } = await supabase.from('transactions').update({
+        description: updatedTrx.description,
+        amount: updatedTrx.amount,
+        date: updatedTrx.date,
+        category_id: updatedTrx.categoryId,
+        account_id: updatedTrx.accountId,
+        type: updatedTrx.type,
+        status: updatedTrx.status
+    }).eq('id', updatedTrx.id);
+
+    if (error) {
+        console.error('Error updating transaction:', error);
+        let errorMessage = 'Erro desconhecido';
+          if (typeof error === 'string') errorMessage = error;
+          else if (error instanceof Error) errorMessage = error.message;
+          else if (typeof error === 'object' && error !== null) {
+             errorMessage = (error as any).message || (error as any).details || JSON.stringify(error);
+          }
+        alert(`Erro ao atualizar transação: ${errorMessage}`);
+        throw error;
+    }
+
+    setTransactions(prev => prev.map(t => t.id === updatedTrx.id ? updatedTrx : t));
+
+    // Update Balances logic: Revert old transaction, Apply new transaction
+    let currentAccounts = [...accounts];
+    
+    // Revert old transaction
+    const oldAccIdx = currentAccounts.findIndex(a => a.id === oldTrx.accountId);
+    if (oldAccIdx !== -1) {
+        const oldDelta = oldTrx.type === 'income' ? oldTrx.amount : -oldTrx.amount;
+        currentAccounts[oldAccIdx] = { ...currentAccounts[oldAccIdx], balance: currentAccounts[oldAccIdx].balance - oldDelta };
+         // Update DB for old account
+         await supabase.from('accounts').update({ balance: currentAccounts[oldAccIdx].balance }).eq('id', oldTrx.accountId);
+    }
+
+    // Apply new transaction
+    // Need to re-find index in case it's the same account (it might have changed in previous step if index matches)
+    const newAccIdx = currentAccounts.findIndex(a => a.id === updatedTrx.accountId);
+    if (newAccIdx !== -1) {
+         const newDelta = updatedTrx.type === 'income' ? updatedTrx.amount : -updatedTrx.amount;
+         currentAccounts[newAccIdx] = { ...currentAccounts[newAccIdx], balance: currentAccounts[newAccIdx].balance + newDelta };
+         // Update DB for new account
+         await supabase.from('accounts').update({ balance: currentAccounts[newAccIdx].balance }).eq('id', updatedTrx.accountId);
+    }
+    
+    setAccounts(currentAccounts);
+};
+
+const deleteTransaction = async (id: string) => {
+    const trxToDelete = transactions.find(t => t.id === id);
+    if (!trxToDelete) return;
+
+    const { error } = await supabase.from('transactions').delete().eq('id', id);
+
+    if (error) {
+        console.error('Error deleting transaction:', error);
+        let errorMessage = 'Erro desconhecido';
+          if (typeof error === 'string') errorMessage = error;
+          else if (error instanceof Error) errorMessage = error.message;
+          else if (typeof error === 'object' && error !== null) {
+             errorMessage = (error as any).message || (error as any).details || JSON.stringify(error);
+          }
+        alert(`Erro ao excluir transação: ${errorMessage}`);
+        throw error;
+    }
+
+    setTransactions(prev => prev.filter(t => t.id !== id));
+
+    // Revert balance
+    const account = accounts.find(a => a.id === trxToDelete.accountId);
+    if (account) {
+        const amountDelta = trxToDelete.type === 'income' ? trxToDelete.amount : -trxToDelete.amount;
+        const newBalance = account.balance - amountDelta;
+        
+        await supabase.from('accounts').update({ balance: newBalance }).eq('id', account.id);
+        setAccounts(prev => prev.map(a => a.id === account.id ? { ...a, balance: newBalance } : a));
+    }
+};
 
   const handleUpdateAccount = (updatedAccount: Account) => {
       setAccounts(prev => prev.map(a => a.id === updatedAccount.id ? updatedAccount : a));
+  };
+
+  const toggleDesktopCollapse = () => {
+    setIsDesktopCollapsed(!isDesktopCollapsed);
   };
 
   return (
@@ -339,8 +557,21 @@ function App() {
             <Header onMenuClick={() => setIsSidebarOpen(!isSidebarOpen)} />
             <main className="flex-1 p-4 md:p-6 lg:p-8 overflow-x-hidden">
               <Routes>
-                <Route path="/" element={<Dashboard accounts={accounts} categories={categories} config={dashboardConfig} />} />
-                <Route path="/transactions" element={<Transactions categories={categories} accounts={accounts} />} />
+                <Route path="/" element={<Dashboard accounts={accounts} categories={categories} transactions={transactions} config={dashboardConfig} />} />
+                <Route 
+                  path="/transactions" 
+                  element={
+                    <Transactions 
+                      categories={categories} 
+                      accounts={accounts} 
+                      transactions={transactions} 
+                      setTransactions={setTransactions} 
+                      onAddTransaction={addTransaction} 
+                      onUpdateTransaction={updateTransaction}
+                      onDeleteTransaction={deleteTransaction}
+                    />
+                  } 
+                />
                 
                 <Route path="/accounts" element={<Accounts viewType="banking" accounts={accounts} setAccounts={setAccounts} />} />
                 <Route path="/credit-cards" element={<CreditCards />} />

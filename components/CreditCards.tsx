@@ -43,6 +43,10 @@ const CreditCards = () => {
     const [isCardModalOpen, setIsCardModalOpen] = useState(false);
     const [isTransactionModalOpen, setIsTransactionModalOpen] = useState(false);
     
+    // Editing State
+    const [editingCardId, setEditingCardId] = useState<string | null>(null);
+    const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+
     // State to track which invoice month we are viewing
     const [viewDate, setViewDate] = useState<Date>(new Date());
 
@@ -126,8 +130,6 @@ const CreditCards = () => {
 
         // 3. Calculate Available Limit (Global calculation based on ALL card transactions, not just this month)
         // In a real app, this would be backend logic. Simplified here:
-        const currentDebt = Math.abs(selectedCard.balance); // Assuming balance is updated elsewhere or we sum all unpaid expenses
-        // For better simulation, let's sum ALL expenses of this card to estimate "current debt" roughly
         const totalSpent = cardTransactions.reduce((sum, t) => sum + (t.type === 'expense' ? t.amount : -t.amount), 0);
         const available = limit - totalSpent; 
 
@@ -147,44 +149,134 @@ const CreditCards = () => {
         };
     }, [selectedCard, viewDate, transactions]);
 
+    // --- CARD ACTIONS ---
+
+    const openAddCardModal = () => {
+        setEditingCardId(null);
+        setCardFormData({ name: '', limit: 0, closingDay: 1, dueDay: 10, brand: 'mastercard', linkedAccountId: '' });
+        setIsCardModalOpen(true);
+    };
+
+    const openEditCardModal = (card: Account, e: React.MouseEvent) => {
+        e.stopPropagation(); // Prevent selecting the card background
+        setEditingCardId(card.id);
+        setCardFormData({
+            name: card.name,
+            limit: card.limit,
+            closingDay: card.closingDay,
+            dueDay: card.dueDay,
+            brand: card.brand,
+            linkedAccountId: card.linkedAccountId || ''
+        });
+        setIsCardModalOpen(true);
+    };
+
+    const handleDeleteCard = (id: string, e: React.MouseEvent) => {
+        e.stopPropagation();
+        if (window.confirm('Tem certeza que deseja excluir este cartão? Todas as faturas serão perdidas.')) {
+            setCards(prev => prev.filter(c => c.id !== id));
+            if (selectedCardId === id) {
+                setSelectedCardId(null);
+            }
+        }
+    };
+
     const handleSaveCard = () => {
-        const newCard: Account = {
-            id: Date.now().toString(),
-            name: cardFormData.name || 'Novo Cartão',
-            type: 'credit_card',
-            balance: 0,
-            institution: 'Cartão',
-            icon: ICONS.creditCard,
-            color: '#000000',
-            includeInSum: true,
-            limit: cardFormData.limit,
-            closingDay: cardFormData.closingDay,
-            dueDay: cardFormData.dueDay,
-            brand: cardFormData.brand,
-            linkedAccountId: cardFormData.linkedAccountId
-        };
+        if (editingCardId) {
+            // Update existing card
+            setCards(prev => prev.map(c => c.id === editingCardId ? {
+                ...c,
+                name: cardFormData.name || c.name,
+                limit: cardFormData.limit,
+                closingDay: cardFormData.closingDay,
+                dueDay: cardFormData.dueDay,
+                brand: cardFormData.brand,
+                linkedAccountId: cardFormData.linkedAccountId
+            } : c));
+            setEditingCardId(null);
+        } else {
+            // Create new card
+            const newCard: Account = {
+                id: Date.now().toString(),
+                name: cardFormData.name || 'Novo Cartão',
+                type: 'credit_card',
+                balance: 0,
+                institution: 'Cartão',
+                icon: ICONS.creditCard,
+                color: '#000000',
+                includeInSum: true,
+                limit: cardFormData.limit,
+                closingDay: cardFormData.closingDay,
+                dueDay: cardFormData.dueDay,
+                brand: cardFormData.brand,
+                linkedAccountId: cardFormData.linkedAccountId
+            };
+            setCards([...cards, newCard]);
+        }
         
-        setCards([...cards, newCard]);
         setIsCardModalOpen(false);
         setCardFormData({ name: '', limit: 0, closingDay: 1, dueDay: 10, brand: 'mastercard', linkedAccountId: '' });
+    };
+
+    // --- TRANSACTION ACTIONS ---
+
+    const openAddTransactionModal = () => {
+        setEditingTransactionId(null);
+        setTransactionFormData({
+            description: '',
+            amount: '',
+            date: new Date().toISOString().split('T')[0],
+            categoryId: CATEGORIES[0]?.id || '',
+        });
+        setIsTransactionModalOpen(true);
+    };
+
+    const openEditTransactionModal = (trx: Transaction) => {
+        setEditingTransactionId(trx.id);
+        setTransactionFormData({
+            description: trx.description,
+            amount: trx.amount.toString(),
+            date: trx.date,
+            categoryId: trx.categoryId
+        });
+        setIsTransactionModalOpen(true);
+    };
+
+    const handleDeleteTransaction = (id: string) => {
+        if(window.confirm('Deseja excluir este lançamento da fatura?')) {
+            setTransactions(prev => prev.filter(t => t.id !== id));
+        }
     };
 
     const handleSaveTransaction = (e: React.FormEvent) => {
         e.preventDefault();
         if (!selectedCard || !transactionFormData.description || !transactionFormData.amount) return;
 
-        const newTransaction: Transaction = {
-            id: Date.now().toString(),
-            description: transactionFormData.description,
-            amount: parseFloat(transactionFormData.amount),
-            date: transactionFormData.date,
-            categoryId: transactionFormData.categoryId,
-            accountId: selectedCard.id,
-            type: 'expense', // Credit card transactions are usually expenses
-            status: 'pending', // Credit card transactions are pending until invoice is paid
-        };
+        if (editingTransactionId) {
+            // Update Transaction
+            setTransactions(prev => prev.map(t => t.id === editingTransactionId ? {
+                ...t,
+                description: transactionFormData.description,
+                amount: parseFloat(transactionFormData.amount),
+                date: transactionFormData.date,
+                categoryId: transactionFormData.categoryId
+            } : t));
+            setEditingTransactionId(null);
+        } else {
+            // New Transaction
+            const newTransaction: Transaction = {
+                id: Date.now().toString(),
+                description: transactionFormData.description,
+                amount: parseFloat(transactionFormData.amount),
+                date: transactionFormData.date,
+                categoryId: transactionFormData.categoryId,
+                accountId: selectedCard.id,
+                type: 'expense',
+                status: 'pending',
+            };
+            setTransactions(prev => [newTransaction, ...prev]);
+        }
 
-        setTransactions(prev => [newTransaction, ...prev]);
         setIsTransactionModalOpen(false);
         setTransactionFormData({
             description: '',
@@ -241,7 +333,7 @@ const CreditCards = () => {
                 </div>
 
                 <div className="flex gap-2 self-end md:self-center">
-                    <button onClick={() => setIsCardModalOpen(true)} className="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors" title="Adicionar Cartão">
+                    <button onClick={openAddCardModal} className="w-10 h-10 rounded-full bg-gray-100 dark:bg-gray-700 flex items-center justify-center text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-600 transition-colors" title="Adicionar Cartão">
                         <i className="fas fa-plus"></i>
                     </button>
                 </div>
@@ -252,7 +344,7 @@ const CreditCards = () => {
                 <div className="lg:col-span-2 grid grid-cols-1 sm:grid-cols-2 gap-4 content-start">
                     {/* New Card Button */}
                     <button 
-                        onClick={() => setIsCardModalOpen(true)}
+                        onClick={openAddCardModal}
                         className="bg-white dark:bg-gray-800 rounded-2xl p-6 h-48 border-2 border-dashed border-gray-200 dark:border-gray-700 flex flex-col items-center justify-center text-teal-600 dark:text-teal-500 hover:bg-teal-50 dark:hover:bg-teal-900/20 hover:border-teal-300 transition-all group"
                     >
                         <div className="w-12 h-12 rounded-full border-2 border-teal-600 dark:border-teal-500 flex items-center justify-center mb-3 group-hover:scale-110 transition-transform">
@@ -266,8 +358,26 @@ const CreditCards = () => {
                         <div 
                             key={card.id}
                             onClick={() => setSelectedCardId(card.id)}
-                            className={`bg-white dark:bg-gray-800 rounded-2xl p-6 h-48 shadow-sm flex flex-col justify-center items-center cursor-pointer transition-all border-2 relative overflow-hidden ${selectedCardId === card.id ? 'border-teal-500 ring-2 ring-teal-100 dark:ring-teal-900' : 'border-transparent hover:border-gray-200 dark:hover:border-gray-700'}`}
+                            className={`bg-white dark:bg-gray-800 rounded-2xl p-6 h-48 shadow-sm flex flex-col justify-center items-center cursor-pointer transition-all border-2 relative overflow-hidden group ${selectedCardId === card.id ? 'border-teal-500 ring-2 ring-teal-100 dark:ring-teal-900' : 'border-transparent hover:border-gray-200 dark:hover:border-gray-700'}`}
                         >
+                            {/* Card Action Buttons (Edit/Delete) */}
+                            <div className="absolute top-3 right-3 flex gap-2 opacity-0 group-hover:opacity-100 transition-opacity z-10">
+                                <button 
+                                    onClick={(e) => openEditCardModal(card, e)}
+                                    className="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-500 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-900/30 flex items-center justify-center transition-colors"
+                                    title="Editar Cartão"
+                                >
+                                    <i className="fas fa-pen text-xs"></i>
+                                </button>
+                                <button 
+                                    onClick={(e) => handleDeleteCard(card.id, e)}
+                                    className="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-700 text-gray-500 hover:text-red-600 hover:bg-red-50 dark:hover:bg-red-900/30 flex items-center justify-center transition-colors"
+                                    title="Excluir Cartão"
+                                >
+                                    <i className="fas fa-trash text-xs"></i>
+                                </button>
+                            </div>
+
                             <div className={`absolute top-0 left-0 w-full h-1 ${selectedCardId === card.id ? 'bg-teal-500' : 'bg-transparent'}`}></div>
                             
                             {card.brand === 'visa' && <i className="fab fa-cc-visa text-5xl text-blue-800 mb-4"></i>}
@@ -275,7 +385,8 @@ const CreditCards = () => {
                             {!['visa', 'mastercard'].includes(card.brand || '') && <i className="fas fa-credit-card text-5xl text-gray-400 mb-4"></i>}
                             
                             <p className="font-bold text-xl text-gray-800 dark:text-white">{card.name}</p>
-                            {card.last4 && <p className="text-sm text-gray-500 mt-1 font-mono">•••• {card.last4}</p>}
+                            <p className="text-sm text-gray-500 mt-1">Limite: {formatCurrency(card.limit || 0)}</p>
+                            {card.last4 && <p className="text-xs text-gray-400 mt-1 font-mono">•••• {card.last4}</p>}
                         </div>
                     ))}
                 </div>
@@ -346,7 +457,7 @@ const CreditCards = () => {
                                     {tab === 'open' && (
                                         <div className="mt-4">
                                             <button 
-                                                onClick={() => setIsTransactionModalOpen(true)}
+                                                onClick={openAddTransactionModal}
                                                 className="text-sm font-semibold text-teal-600 bg-teal-50 hover:bg-teal-100 dark:bg-teal-900/30 dark:text-teal-400 dark:hover:bg-teal-900/50 px-4 py-2 rounded-lg transition-colors flex items-center justify-center mx-auto"
                                             >
                                                 <i className="fas fa-plus-circle mr-2"></i> Lançar despesa
@@ -384,7 +495,7 @@ const CreditCards = () => {
                                         const isExpense = trx.type === 'expense';
                                         
                                         return (
-                                            <div key={trx.id} className="bg-white dark:bg-gray-800 rounded-xl p-3 shadow-sm border border-gray-100 dark:border-gray-700 flex items-center justify-between hover:shadow-md transition-shadow">
+                                            <div key={trx.id} className="bg-white dark:bg-gray-800 rounded-xl p-3 shadow-sm border border-gray-100 dark:border-gray-700 flex items-center justify-between hover:shadow-md transition-shadow group">
                                                 <div className="flex items-center">
                                                     <div className="w-10 h-10 rounded-full flex items-center justify-center text-white mr-3 shrink-0" style={{ backgroundColor: category?.color || '#ccc' }}>
                                                         {category?.icon}
@@ -400,7 +511,26 @@ const CreditCards = () => {
                                                     <p className={`font-bold text-sm ${isExpense ? 'text-gray-800 dark:text-gray-100' : 'text-green-500'}`}>
                                                         {formatCurrency(trx.amount)}
                                                     </p>
-                                                    <div className="flex items-center justify-end mt-1 gap-1">
+                                                    
+                                                    {/* Edit/Delete buttons for transaction */}
+                                                    <div className="flex items-center justify-end mt-1 gap-2 opacity-0 group-hover:opacity-100 transition-opacity">
+                                                        <button 
+                                                            onClick={() => openEditTransactionModal(trx)}
+                                                            className="text-gray-400 hover:text-teal-600 transition-colors"
+                                                            title="Editar"
+                                                        >
+                                                            <i className="fas fa-pen text-xs"></i>
+                                                        </button>
+                                                        <button 
+                                                            onClick={() => handleDeleteTransaction(trx.id)}
+                                                            className="text-gray-400 hover:text-red-500 transition-colors"
+                                                            title="Excluir"
+                                                        >
+                                                            <i className="fas fa-trash text-xs"></i>
+                                                        </button>
+                                                    </div>
+                                                    {/* Keep status visible if not hovering */}
+                                                    <div className="flex items-center justify-end mt-1 gap-1 group-hover:hidden">
                                                         {trx.status === 'paid' ? (
                                                              <span className="text-[10px] flex items-center text-green-600 bg-green-100 dark:bg-green-900/30 px-1.5 py-0.5 rounded">
                                                                 <i className="fas fa-check mr-1"></i> Pago
@@ -431,14 +561,16 @@ const CreditCards = () => {
                 </div>
             </div>
 
-            {/* ADD CARD MODAL */}
+            {/* ADD/EDIT CARD MODAL */}
             {isCardModalOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
                     <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setIsCardModalOpen(false)}></div>
                     <div className="relative bg-white dark:bg-gray-800 rounded-3xl shadow-2xl w-full max-w-md overflow-hidden flex flex-col max-h-[90vh]">
                         
                         <div className="p-4 flex justify-between items-center">
-                            <h3 className="text-xl font-bold text-gray-800 dark:text-white">Novo cartão de crédito</h3>
+                            <h3 className="text-xl font-bold text-gray-800 dark:text-white">
+                                {editingCardId ? 'Editar Cartão' : 'Novo cartão de crédito'}
+                            </h3>
                             <button onClick={() => setIsCardModalOpen(false)} className="text-gray-400 hover:text-gray-600">
                                 <i className="fas fa-times text-lg"></i>
                             </button>
@@ -544,21 +676,24 @@ const CreditCards = () => {
                             </div>
 
                             <div className="pt-4 flex gap-4">
-                                <button 
-                                    className="flex-1 py-3 text-teal-600 font-bold hover:bg-teal-50 rounded-lg transition-colors"
-                                    onClick={() => {
-                                        handleSaveCard();
-                                        setIsCardModalOpen(true);
-                                        setCardFormData({ name: '', limit: 0, closingDay: 1, dueDay: 10, brand: 'mastercard', linkedAccountId: '' });
-                                    }}
-                                >
-                                    SALVAR E CRIAR NOVO
-                                </button>
+                                {!editingCardId && (
+                                    <button 
+                                        className="flex-1 py-3 text-teal-600 font-bold hover:bg-teal-50 rounded-lg transition-colors"
+                                        onClick={() => {
+                                            handleSaveCard();
+                                            setIsCardModalOpen(true);
+                                            setEditingCardId(null);
+                                            setCardFormData({ name: '', limit: 0, closingDay: 1, dueDay: 10, brand: 'mastercard', linkedAccountId: '' });
+                                        }}
+                                    >
+                                        SALVAR E CRIAR NOVO
+                                    </button>
+                                )}
                                 <button 
                                     onClick={handleSaveCard}
-                                    className="flex-1 py-3 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-white font-bold rounded-lg transition-colors"
+                                    className={`flex-1 py-3 bg-gray-200 hover:bg-gray-300 dark:bg-gray-700 dark:hover:bg-gray-600 text-gray-700 dark:text-white font-bold rounded-lg transition-colors ${editingCardId ? 'w-full' : ''}`}
                                 >
-                                    SALVAR
+                                    {editingCardId ? 'SALVAR ALTERAÇÕES' : 'SALVAR'}
                                 </button>
                             </div>
                         </div>
@@ -566,7 +701,7 @@ const CreditCards = () => {
                 </div>
             )}
 
-            {/* ADD TRANSACTION MODAL */}
+            {/* ADD/EDIT TRANSACTION MODAL */}
             {isTransactionModalOpen && selectedCard && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
                     <div className="absolute inset-0 bg-black/60 backdrop-blur-sm" onClick={() => setIsTransactionModalOpen(false)}></div>
@@ -575,7 +710,7 @@ const CreditCards = () => {
                         <div className="bg-teal-600 p-5 flex justify-between items-center shrink-0">
                             <h3 className="text-white font-bold text-xl flex items-center">
                                 <i className="fas fa-credit-card mr-2"></i>
-                                Nova Despesa
+                                {editingTransactionId ? 'Editar Despesa' : 'Nova Despesa'}
                             </h3>
                             <button 
                                 onClick={() => setIsTransactionModalOpen(false)} 
@@ -684,7 +819,8 @@ const CreditCards = () => {
                                     type="submit"
                                     className="w-full px-5 py-3 rounded-lg bg-teal-600 hover:bg-teal-700 text-white font-bold shadow-lg hover:shadow-teal-500/30 transition-all flex items-center justify-center"
                                 >
-                                    <i className="fas fa-check mr-2"></i> Confirmar Lançamento
+                                    <i className="fas fa-check mr-2"></i> 
+                                    {editingTransactionId ? 'Salvar Alterações' : 'Confirmar Lançamento'}
                                 </button>
                             </div>
                         </form>

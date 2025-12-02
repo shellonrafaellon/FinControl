@@ -2,12 +2,13 @@
 import React, { useMemo, useState } from 'react';
 import Card from './common/Card';
 import PieChartComponent from './common/PieChartComponent';
-import { TRANSACTIONS, BUDGETS, GOALS, INVESTMENTS } from '../constants';
-import type { Account, Category, DashboardConfig } from '../types';
+import { BUDGETS, GOALS, INVESTMENTS } from '../constants';
+import type { Account, Category, DashboardConfig, Transaction } from '../types';
 
 interface DashboardProps {
     accounts: Account[];
     categories: Category[];
+    transactions: Transaction[];
     config: DashboardConfig;
 }
 
@@ -37,9 +38,9 @@ const MONTHS = [
     "JAN", "FEV", "MAR", "ABR", "MAI", "JUN", "JUL", "AGO", "SET", "OUT", "NOV", "DEZ"
 ];
 
-const DOLLAR_RATE = 5.15; // Cotação fixa para exemplo
+const DOLLAR_RATE = 5.15;
 
-const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) => {
+const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, transactions, config }) => {
     const [selectedDate, setSelectedDate] = useState(new Date());
     const [isDatePickerOpen, setIsDatePickerOpen] = useState(false);
     const [pickerYear, setPickerYear] = useState(selectedDate.getFullYear());
@@ -51,14 +52,14 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
     };
 
     const { totalBalance, monthlyIncome, monthlyExpenses, creditCardBill, totalInvestedBRL } = useMemo(() => {
-        // Saldo total considera todas as contas (acumulado) - Using prop accounts
+        // Saldo total considera todas as contas
         const totalBalance = accounts.reduce((sum, acc) => sum + acc.balance, 0);
         
         // Receitas e Despesas filtram pelo mês selecionado
         const currentMonth = selectedDate.getMonth();
         const currentYear = selectedDate.getFullYear();
 
-        const monthlyTransactions = TRANSACTIONS.filter(t => {
+        const monthlyTransactions = transactions.filter(t => {
             const date = new Date(t.date);
             return date.getMonth() === currentMonth && date.getFullYear() === currentYear;
         });
@@ -71,12 +72,12 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
             .filter(t => t.type === 'expense')
             .reduce((sum, t) => sum + t.amount, 0);
 
-        // Fatura cartão de crédito - Using prop accounts
+        // Fatura cartão de crédito
         const creditCardBill = accounts
             .filter(acc => acc.type === 'credit_card' && acc.balance < 0)
             .reduce((sum, acc) => sum + Math.abs(acc.balance), 0);
 
-        // Investimentos
+        // Investimentos (Mockados por enquanto, já que não estão no Supabase fetch principal ainda)
         let investedSum = 0;
         INVESTMENTS.forEach(inv => {
             const total = inv.quantity * inv.currentPrice;
@@ -88,13 +89,13 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
         });
 
         return { totalBalance, monthlyIncome, monthlyExpenses, creditCardBill, totalInvestedBRL: investedSum };
-    }, [selectedDate, accounts]); 
+    }, [selectedDate, accounts, transactions]); 
 
     const expenseChartData = useMemo(() => {
         const currentMonth = selectedDate.getMonth();
         const currentYear = selectedDate.getFullYear();
 
-        const expenseByCategory = TRANSACTIONS
+        const expenseByCategory = transactions
             .filter(t => {
                  const date = new Date(t.date);
                  return t.type === 'expense' && date.getMonth() === currentMonth && date.getFullYear() === currentYear;
@@ -114,13 +115,13 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
         }));
 
         return data.length > 0 ? data : [{ name: 'Sem dados', value: 1, color: '#e5e7eb' }];
-    }, [selectedDate, categories]);
+    }, [selectedDate, categories, transactions]);
 
     const incomeChartData = useMemo(() => {
         const currentMonth = selectedDate.getMonth();
         const currentYear = selectedDate.getFullYear();
 
-        const incomeByCategory = TRANSACTIONS
+        const incomeByCategory = transactions
             .filter(t => {
                 const date = new Date(t.date);
                 return t.type === 'income' && date.getMonth() === currentMonth && date.getFullYear() === currentYear;
@@ -140,9 +141,9 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
         }));
 
         return data.length > 0 ? data : [{ name: 'Sem dados', value: 1, color: '#e5e7eb' }];
-    }, [selectedDate, categories]);
+    }, [selectedDate, categories, transactions]);
 
-    // Investment Breakdown Data
+    // Investment Breakdown Data (Mockado)
     const investmentBreakdown = useMemo(() => {
         let brlTotal = 0;
         let usdTotal = 0;
@@ -153,10 +154,10 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
             else brlTotal += val;
         });
         const total = brlTotal + usdTotal;
-        return { brlPercent: (brlTotal / total) * 100, usdPercent: (usdTotal / total) * 100, total };
+        return { brlPercent: total > 0 ? (brlTotal / total) * 100 : 0, usdPercent: total > 0 ? (usdTotal / total) * 100 : 0, total };
     }, []);
 
-    // Budgets for Selected Month
+    // Budgets for Selected Month (Mockado)
     const activeBudgets = useMemo(() => {
         const currentMonthStr = `${selectedDate.getFullYear()}-${String(selectedDate.getMonth() + 1).padStart(2, '0')}`;
         return BUDGETS.filter(b => b.month === currentMonthStr || !b.month);
@@ -236,7 +237,7 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
                 </div>
             )}
             
-            {/* Investment Summary Card (Always show or add config? Keeping it always show for now as requested structure didn't specify it explicitly in removal list, but logical to keep) */}
+            {/* Investment Summary Card */}
             <Card className="py-4 px-6">
                 <div className="flex flex-col md:flex-row justify-between items-center mb-3">
                     <div className="flex items-center mb-2 md:mb-0">
@@ -256,12 +257,10 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
                     <div 
                         className="h-full bg-green-500" 
                         style={{ width: `${investmentBreakdown.brlPercent}%` }}
-                        title={`Brasil: ${investmentBreakdown.brlPercent.toFixed(1)}%`}
                     ></div>
                     <div 
                         className="h-full bg-blue-500" 
                         style={{ width: `${investmentBreakdown.usdPercent}%` }}
-                        title={`EUA: ${investmentBreakdown.usdPercent.toFixed(1)}%`}
                     ></div>
                 </div>
                 <div className="flex justify-between mt-2 text-xs font-medium text-gray-500 dark:text-gray-400">
@@ -335,7 +334,6 @@ const Dashboard: React.FC<DashboardProps> = ({ accounts, categories, config }) =
                                                 <div key={goal.id}>
                                                     <div className="flex justify-between items-center mb-1">
                                                         <div className="flex items-center">
-                                                            {/* Icon mapping needs adjustment if icons are strings in future updates, here keeping flexible */}
                                                             <span className="w-6 h-6 mr-2 text-yellow-500 flex items-center justify-center"><i className={`fas fa-${goal.icon}`}></i></span>
                                                             <span>{goal.name}</span>
                                                         </div>

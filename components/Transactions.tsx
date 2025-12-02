@@ -1,7 +1,6 @@
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import Card from './common/Card';
-import { TRANSACTIONS } from '../constants';
 import type { Transaction, TransactionType, TransactionStatus, Category, Account } from '../types';
 
 const formatCurrency = (value: number) => {
@@ -12,9 +11,11 @@ interface TransactionRowProps {
     transaction: Transaction;
     categories: Category[];
     accounts: Account[];
+    onEdit: (t: Transaction) => void;
+    onDelete: (id: string) => void;
 }
 
-const TransactionRow: React.FC<TransactionRowProps> = ({ transaction, categories, accounts }) => {
+const TransactionRow: React.FC<TransactionRowProps> = ({ transaction, categories, accounts, onEdit, onDelete }) => {
     const category = categories.find(c => c.id === transaction.categoryId);
     const account = accounts.find(a => a.id === transaction.accountId);
     const isExpense = transaction.type === 'expense';
@@ -28,7 +29,7 @@ const TransactionRow: React.FC<TransactionRowProps> = ({ transaction, categories
                     </div>
                     <div>
                         <p className="font-semibold text-gray-800 dark:text-gray-100">{transaction.description}</p>
-                        <p className="text-sm text-gray-500 dark:text-gray-400">{category?.name}</p>
+                        <p className="text-sm text-gray-500 dark:text-gray-400">{category?.name || 'Categoria excluída'}</p>
                     </div>
                 </div>
             </td>
@@ -41,7 +42,7 @@ const TransactionRow: React.FC<TransactionRowProps> = ({ transaction, categories
             <td className="p-4 text-gray-600 dark:text-gray-300">
                 <div className="flex items-center">
                     <span className="text-primary-500 mr-2">{account?.icon}</span>
-                    <span>{account?.name}</span>
+                    <span>{account?.name || 'Conta desconhecida'}</span>
                 </div>
             </td>
             <td className="p-4">
@@ -53,6 +54,22 @@ const TransactionRow: React.FC<TransactionRowProps> = ({ transaction, categories
                     {transaction.status === 'paid' ? 'Pago' : 'Pendente'}
                 </span>
             </td>
+             <td className="p-4 text-right">
+                <button 
+                    onClick={() => onEdit(transaction)} 
+                    className="text-gray-400 hover:text-blue-500 mr-3 transition-colors p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700"
+                    title="Editar"
+                >
+                    <i className="fas fa-pen"></i>
+                </button>
+                <button 
+                    onClick={() => onDelete(transaction.id)} 
+                    className="text-gray-400 hover:text-red-500 transition-colors p-2 rounded-full hover:bg-gray-100 dark:hover:bg-gray-700"
+                    title="Excluir"
+                >
+                    <i className="fas fa-trash"></i>
+                </button>
+            </td>
         </tr>
     );
 };
@@ -60,17 +77,24 @@ const TransactionRow: React.FC<TransactionRowProps> = ({ transaction, categories
 interface TransactionsProps {
     categories: Category[];
     accounts: Account[];
+    transactions: Transaction[];
+    setTransactions: React.Dispatch<React.SetStateAction<Transaction[]>>;
+    onAddTransaction: (t: Omit<Transaction, 'id'>) => Promise<void>;
+    onUpdateTransaction: (t: Transaction) => Promise<void>;
+    onDeleteTransaction: (id: string) => Promise<void>;
 }
 
-const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => {
-    const [transactions, setTransactions] = useState<Transaction[]>(TRANSACTIONS);
+const Transactions: React.FC<TransactionsProps> = ({ categories, accounts, transactions, onAddTransaction, onUpdateTransaction, onDeleteTransaction }) => {
     const [isModalOpen, setIsModalOpen] = useState(false);
+    const [isLoading, setIsLoading] = useState(false);
+    const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+    
     const [formData, setFormData] = useState({
         description: '',
         amount: '',
         date: new Date().toISOString().split('T')[0],
-        categoryId: categories.length > 0 ? categories[0].id : '',
-        accountId: accounts.length > 0 ? accounts[0].id : '',
+        categoryId: '',
+        accountId: '',
         type: 'expense' as TransactionType,
         status: 'paid' as TransactionStatus
     });
@@ -80,32 +104,100 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
         setFormData(prev => ({ ...prev, [name]: value }));
     };
 
-    const handleSubmit = (e: React.FormEvent) => {
+    // Helper to handle type change and automatically select the first valid category
+    const handleTypeChange = (newType: TransactionType) => {
+        const validCategories = categories.filter(c => c.type === newType);
+        setFormData(prev => ({
+            ...prev,
+            type: newType,
+            categoryId: validCategories.length > 0 ? validCategories[0].id : ''
+        }));
+    };
+
+    const openModal = (transaction?: Transaction) => {
+        if (transaction) {
+            setEditingTransactionId(transaction.id);
+            setFormData({
+                description: transaction.description,
+                amount: transaction.amount.toString(),
+                date: transaction.date,
+                categoryId: transaction.categoryId,
+                accountId: transaction.accountId,
+                type: transaction.type,
+                status: transaction.status
+            });
+        } else {
+            // Default state for new transaction
+            const defaultType = 'expense';
+            const validCategories = categories.filter(c => c.type === defaultType);
+            
+            setEditingTransactionId(null);
+            setFormData({
+                description: '',
+                amount: '',
+                date: new Date().toISOString().split('T')[0],
+                categoryId: validCategories.length > 0 ? validCategories[0].id : '',
+                accountId: accounts.length > 0 ? accounts[0].id : '',
+                type: defaultType,
+                status: 'paid'
+            });
+        }
+        setIsModalOpen(true);
+    };
+
+    const handleDeleteClick = async (id: string) => {
+        if (window.confirm('Tem certeza que deseja excluir esta transação?')) {
+            await onDeleteTransaction(id);
+        }
+    };
+
+    const handleSubmit = async (e: React.FormEvent) => {
         e.preventDefault();
-        if (!formData.description || !formData.amount) return;
+        
+        // Validations
+        if (!formData.description || !formData.amount) {
+            alert("Por favor, preencha a descrição e o valor.");
+            return;
+        }
+        if (!formData.categoryId) {
+            alert("Por favor, selecione uma categoria. Se não houver categorias, crie uma na aba 'Categorias'.");
+            return;
+        }
+        if (!formData.accountId) {
+            alert("Por favor, selecione uma conta.");
+            return;
+        }
 
-        const newTransaction: Transaction = {
-            id: Date.now().toString(),
-            description: formData.description,
-            amount: parseFloat(formData.amount),
-            date: formData.date,
-            categoryId: formData.categoryId,
-            accountId: formData.accountId,
-            type: formData.type,
-            status: formData.status,
-        };
+        setIsLoading(true);
+        try {
+            const payload = {
+                description: formData.description,
+                amount: parseFloat(formData.amount),
+                date: formData.date,
+                categoryId: formData.categoryId,
+                accountId: formData.accountId,
+                type: formData.type,
+                status: formData.status
+            };
 
-        setTransactions(prev => [newTransaction, ...prev]);
-        setIsModalOpen(false);
-        setFormData({
-             description: '',
-             amount: '',
-             date: new Date().toISOString().split('T')[0],
-             categoryId: categories.length > 0 ? categories[0].id : '',
-             accountId: accounts.length > 0 ? accounts[0].id : '',
-             type: 'expense',
-             status: 'paid'
-        });
+            if (editingTransactionId) {
+                await onUpdateTransaction({
+                    ...payload,
+                    id: editingTransactionId
+                });
+            } else {
+                await onAddTransaction(payload);
+            }
+            
+            setIsModalOpen(false);
+            setEditingTransactionId(null);
+            // Reset form logic is handled in openModal or here if needed, but usually modal close is enough
+        } catch (error) {
+            console.error(error);
+            // Error is typically handled in App.tsx callbacks, but we catch here to stop spinner
+        } finally {
+            setIsLoading(false);
+        }
     };
 
     return (
@@ -113,7 +205,7 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <h2 className="text-2xl font-bold text-gray-800 dark:text-white">Últimas Transações</h2>
                 <button 
-                    onClick={() => setIsModalOpen(true)}
+                    onClick={() => openModal()}
                     className="bg-primary-600 hover:bg-primary-700 text-white px-5 py-2.5 rounded-lg font-semibold transition-all shadow-lg hover:shadow-primary-500/30 flex items-center"
                 >
                     <i className="fas fa-plus mr-2"></i> Adicionar Transação
@@ -130,11 +222,19 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
                                 <th className="p-4 font-semibold text-gray-600 dark:text-gray-300 text-sm uppercase tracking-wider">Data</th>
                                 <th className="p-4 font-semibold text-gray-600 dark:text-gray-300 text-sm uppercase tracking-wider">Conta</th>
                                 <th className="p-4 font-semibold text-gray-600 dark:text-gray-300 text-sm uppercase tracking-wider">Status</th>
+                                <th className="p-4 font-semibold text-gray-600 dark:text-gray-300 text-sm uppercase tracking-wider text-right">Ações</th>
                             </tr>
                         </thead>
                         <tbody className="divide-y divide-gray-200 dark:divide-gray-700">
                             {transactions.sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()).map(trx => (
-                                <TransactionRow key={trx.id} transaction={trx} categories={categories} accounts={accounts} />
+                                <TransactionRow 
+                                    key={trx.id} 
+                                    transaction={trx} 
+                                    categories={categories} 
+                                    accounts={accounts} 
+                                    onEdit={openModal}
+                                    onDelete={handleDeleteClick}
+                                />
                             ))}
                         </tbody>
                     </table>
@@ -146,7 +246,7 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
                 </div>
             </Card>
 
-            {/* Add Transaction Modal */}
+            {/* Add/Edit Transaction Modal */}
             {isModalOpen && (
                 <div className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6">
                     <div 
@@ -157,7 +257,7 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
                         <div className="bg-primary-600 p-5 flex justify-between items-center shrink-0">
                             <h3 className="text-white font-bold text-xl flex items-center">
                                 <i className="fas fa-pen-to-square mr-2"></i>
-                                Nova Transação
+                                {editingTransactionId ? 'Editar Transação' : 'Nova Transação'}
                             </h3>
                             <button 
                                 onClick={() => setIsModalOpen(false)} 
@@ -174,14 +274,14 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
                                     <button
                                         type="button"
                                         className={`flex-1 py-2 px-4 rounded-md text-sm font-semibold transition-all ${formData.type === 'expense' ? 'bg-white dark:bg-gray-600 text-red-500 shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}
-                                        onClick={() => setFormData({ ...formData, type: 'expense' })}
+                                        onClick={() => handleTypeChange('expense')}
                                     >
                                         <i className="fas fa-minus-circle mr-2"></i> Despesa
                                     </button>
                                     <button
                                         type="button"
                                         className={`flex-1 py-2 px-4 rounded-md text-sm font-semibold transition-all ${formData.type === 'income' ? 'bg-white dark:bg-gray-600 text-green-500 shadow-sm' : 'text-gray-500 dark:text-gray-400 hover:text-gray-700 dark:hover:text-gray-200'}`}
-                                        onClick={() => setFormData({ ...formData, type: 'income' })}
+                                        onClick={() => handleTypeChange('income')}
                                     >
                                         <i className="fas fa-plus-circle mr-2"></i> Receita
                                     </button>
@@ -259,11 +359,15 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
                                                 name="categoryId"
                                                 value={formData.categoryId}
                                                 onChange={handleInputChange}
+                                                required
                                                 className="w-full pl-10 pr-8 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary-500 focus:border-transparent outline-none appearance-none transition-all"
                                             >
                                                 {categories.filter(c => c.type === formData.type).map(cat => (
                                                     <option key={cat.id} value={cat.id}>{cat.name}</option>
                                                 ))}
+                                                {categories.filter(c => c.type === formData.type).length === 0 && (
+                                                    <option value="">Sem categorias</option>
+                                                )}
                                             </select>
                                             <span className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
                                                 <i className="fas fa-chevron-down text-xs"></i>
@@ -282,11 +386,15 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
                                                 name="accountId"
                                                 value={formData.accountId}
                                                 onChange={handleInputChange}
+                                                required
                                                 className="w-full pl-10 pr-8 py-2.5 rounded-lg border border-gray-300 dark:border-gray-600 bg-white dark:bg-gray-700 text-gray-900 dark:text-white focus:ring-2 focus:ring-primary-500 focus:border-transparent outline-none appearance-none transition-all"
                                             >
                                                 {accounts.map(acc => (
                                                     <option key={acc.id} value={acc.id}>{acc.name}</option>
                                                 ))}
+                                                 {accounts.length === 0 && (
+                                                    <option value="">Sem contas</option>
+                                                )}
                                             </select>
                                             <span className="absolute inset-y-0 right-0 pr-3 flex items-center pointer-events-none text-gray-400">
                                                 <i className="fas fa-chevron-down text-xs"></i>
@@ -350,9 +458,10 @@ const Transactions: React.FC<TransactionsProps> = ({ categories, accounts }) => 
                                 </button>
                                 <button
                                     type="submit"
-                                    className="px-5 py-2.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-medium shadow-lg hover:shadow-primary-500/30 transition-all flex items-center"
+                                    disabled={isLoading}
+                                    className="px-5 py-2.5 rounded-lg bg-primary-600 hover:bg-primary-700 text-white font-medium shadow-lg hover:shadow-primary-500/30 transition-all flex items-center disabled:opacity-50"
                                 >
-                                    <i className="fas fa-save mr-2"></i> Salvar Transação
+                                    {isLoading ? 'Salvando...' : <><i className="fas fa-save mr-2"></i> Salvar Transação</>}
                                 </button>
                             </div>
                         </form>
